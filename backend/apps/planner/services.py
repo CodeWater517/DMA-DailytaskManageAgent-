@@ -5,49 +5,53 @@ from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
 from apps.goals.models import GoalStatus, LongTermGoal, MidTermGoal
+from apps.habits.models import Habit, HabitCheckin, HabitStatus
 from apps.tasks.models import DailyTask, TaskPriority
 
 
 class OpenAIPlannerClient:
-    def __init__(self, api_key=None, model=None):
+    def __init__(self, api_key=None, model=None, base_url=None):
         self.api_key = api_key if api_key is not None else settings.OPENAI_API_KEY
         self.model = model or settings.OPENAI_MODEL
+        self.base_url = base_url if base_url is not None else settings.OPENAI_BASE_URL
 
-    def generate(self, plan_date, long_term_goals, mid_term_goals, recent_tasks):
+    def generate(self, plan_date, long_term_goals, mid_term_goals, recent_tasks, habit_context=None):
         if not self.api_key:
             raise RuntimeError("OPENAI_API_KEY is not configured")
 
         from openai import OpenAI
 
-        client = OpenAI(api_key=self.api_key)
-        response = client.responses.create(
+        client_kwargs = {"api_key": self.api_key}
+        if self.base_url:
+            client_kwargs["base_url"] = self.base_url
+        client = OpenAI(**client_kwargs)
+        response = client.chat.completions.create(
             model=self.model,
-            input=[
+            messages=[
                 {
                     "role": "system",
                     "content": (
                         "你是 daily-task-agent 的 Planner Agent。"
-                        "请基于用户目标和最近完成情况，生成当天可执行的每日计划建议。"
+                        "请基于用户目标、固定打卡和最近完成情况，生成当天可执行的每日计划建议。"
                         "只返回符合 JSON Schema 的中文结果，不要编造不存在的目标 ID。"
                     ),
                 },
                 {
                     "role": "user",
                     "content": json.dumps(
-                        build_openai_context(plan_date, long_term_goals, mid_term_goals, recent_tasks),
+                        build_openai_context(
+                            plan_date,
+                            long_term_goals,
+                            mid_term_goals,
+                            recent_tasks,
+                            habit_context or {},
+                        ),
                         ensure_ascii=False,
                     ),
                 },
             ],
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "daily_task_plan",
-                    "strict": True,
-                    "schema": planner_response_schema(),
-                }
-            },
-            max_output_tokens=900,
+            response_format=json_schema_response_format("daily_task_plan", planner_response_schema()),
+            max_tokens=2048,
         )
         return normalize_openai_payload(response_text(response), mid_term_goals)
 
@@ -79,7 +83,18 @@ def planner_response_schema():
     }
 
 
-def build_openai_context(plan_date, long_term_goals, mid_term_goals, recent_tasks):
+def json_schema_response_format(name, schema):
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": name,
+            "strict": True,
+            "schema": schema,
+        },
+    }
+
+
+def build_openai_context(plan_date, long_term_goals, mid_term_goals, recent_tasks, habit_context=None):
     return {
         "planDate": plan_date.isoformat(),
         "constraints": {
@@ -120,10 +135,26 @@ def build_openai_context(plan_date, long_term_goals, mid_term_goals, recent_task
             }
             for task in recent_tasks
         ],
+        "habits": habit_context or {},
     }
 
 
 def response_text(response):
+    choices = getattr(response, "choices", None) or []
+    for choice in choices:
+        message = getattr(choice, "message", None)
+        content = getattr(message, "content", None)
+        if isinstance(content, str) and content.strip():
+            return content
+        if isinstance(content, list):
+            chunks = []
+            for item in content:
+                value = item.get("text") if isinstance(item, dict) else getattr(item, "text", None)
+                if value:
+                    chunks.append(value)
+            if chunks:
+                return "".join(chunks)
+
     text = getattr(response, "output_text", None)
     if text:
         return text
@@ -190,16 +221,23 @@ class PlannerService:
                 task_date__lte=plan_date - timedelta(days=1),
             ).order_by("-task_date", "created_at")
         )
+        habit_context = build_habit_context(user, plan_date)
 
         try:
-            ai_payload = self.openai_client.generate(plan_date, long_term_goals, mid_term_goals, recent_tasks)
+            ai_payload = self.openai_client.generate(
+                plan_date,
+                long_term_goals,
+                mid_term_goals,
+                recent_tasks,
+                habit_context,
+            )
             return {
                 "planDate": plan_date.isoformat(),
                 "summary": ai_payload["summary"],
                 "suggestions": ai_payload["suggestions"],
             }
         except Exception:
-            rule_payload = build_rule_plan(plan_date, long_term_goals, mid_term_goals, recent_tasks)
+            rule_payload = build_rule_plan(plan_date, long_term_goals, mid_term_goals, recent_tasks, habit_context)
             return {
                 "planDate": plan_date.isoformat(),
                 "summary": rule_payload["summary"],
@@ -233,8 +271,80 @@ class PlannerService:
         return tasks
 
 
-def build_rule_plan(plan_date, long_term_goals, mid_term_goals, recent_tasks):
+def build_habit_context(user, plan_date):
+    habits = list(
+        Habit.objects.filter(user=user, status=HabitStatus.ACTIVE).order_by("sort_order", "created_at")
+    )
+    recent_start = plan_date - timedelta(days=settings.PLANNER_RECENT_DAYS)
+    recent_checkins = list(
+        HabitCheckin.objects.filter(
+            user=user,
+            habit__in=habits,
+            date__gte=recent_start,
+            date__lte=plan_date - timedelta(days=1),
+        ).order_by("-date", "habit__sort_order", "habit__created_at")
+    )
+    today_checkins = {
+        checkin.habit_id: checkin
+        for checkin in HabitCheckin.objects.filter(user=user, habit__in=habits, date=plan_date)
+    }
+    today_habits = []
+    incomplete_habits = []
+    for habit in habits:
+        checkin = today_checkins.get(habit.id)
+        completed = bool(checkin and checkin.completed)
+        item = {
+            "id": habit.id,
+            "title": habit.title,
+            "description": habit.description,
+            "midTermGoalId": habit.mid_term_goal_id,
+            "completedToday": completed,
+            "streak": habit_streak(user, habit, plan_date),
+        }
+        today_habits.append(item)
+        if not completed:
+            incomplete_habits.append(item)
+    return {
+        "todayHabits": today_habits,
+        "incompleteHabits": incomplete_habits,
+        "recentCheckins": [
+            {
+                "habitId": checkin.habit_id,
+                "title": checkin.habit.title,
+                "date": checkin.date.isoformat(),
+                "completed": checkin.completed,
+                "note": checkin.note,
+            }
+            for checkin in recent_checkins
+        ],
+    }
+
+
+def habit_streak(user, habit, plan_date):
+    streak = 0
+    cursor = plan_date
+    today_completed = HabitCheckin.objects.filter(user=user, habit=habit, date=plan_date, completed=True).exists()
+    if not today_completed:
+        cursor -= timedelta(days=1)
+    while HabitCheckin.objects.filter(user=user, habit=habit, date=cursor, completed=True).exists():
+        streak += 1
+        cursor -= timedelta(days=1)
+    return streak
+
+
+def build_rule_plan(plan_date, long_term_goals, mid_term_goals, recent_tasks, habit_context=None):
     suggestions = []
+    for habit in (habit_context or {}).get("incompleteHabits", [])[:2]:
+        add_if_room(
+            suggestions,
+            {
+                "midTermGoalId": habit.get("midTermGoalId"),
+                "title": f"完成固定打卡：{habit['title']}",
+                "description": "这是今天尚未完成的固定打卡，建议优先完成以保持节奏。",
+                "priority": TaskPriority.HIGH,
+            },
+        )
+
     for task in [task for task in recent_tasks if not task.completed][:2]:
         add_if_room(
             suggestions,

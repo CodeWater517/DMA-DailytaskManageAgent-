@@ -6,11 +6,13 @@ import { Plus } from '@element-plus/icons-vue'
 import AppLayout from '@/components/AppLayout.vue'
 import TaskList from '@/components/TaskList.vue'
 import { useGoalStore } from '@/stores/goalStore'
+import { useHabitStore } from '@/stores/habitStore'
 import { useTaskStore } from '@/stores/taskStore'
 import type { DailyTask, TaskPriority } from '@/types/task'
 import { formatRate, todayString } from '@/utils/date'
 
 const goals = useGoalStore()
+const habits = useHabitStore()
 const tasks = useTaskStore()
 const route = useRoute()
 const selectedDate = ref((route.query.date as string) || todayString())
@@ -49,7 +51,8 @@ watch(
 async function refresh() {
   await Promise.all([
     tasks.fetchByDate(selectedDate.value),
-    tasks.fetchSummary(selectedDate.value)
+    tasks.fetchSummary(selectedDate.value),
+    habits.fetchToday(selectedDate.value)
   ])
 }
 
@@ -157,6 +160,18 @@ async function deleteTask(task: DailyTask) {
               <div class="metric-label">最近记录</div>
               <div class="metric-value">
                 {{ latestSummary?.completedTasks || 0 }}/{{ latestSummary?.totalTasks || 0 }}
+              </div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">固定打卡</div>
+              <div class="metric-value">{{ habits.todayCompletedCount }}/{{ habits.todayTotalCount }}</div>
+              <div v-if="habits.today?.items.length" class="mini-list">
+                <div v-for="item in habits.today.items.slice(0, 4)" :key="item.id" class="mini-row">
+                  <span>{{ item.title }}</span>
+                  <el-tag size="small" :type="item.checkin.completed ? 'success' : 'info'">
+                    {{ item.checkin.completed ? '已完成' : '待完成' }}
+                  </el-tag>
+                </div>
               </div>
             </div>
           </div>

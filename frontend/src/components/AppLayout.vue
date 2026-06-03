@@ -2,6 +2,9 @@
 import {
   Aim,
   Calendar,
+  Checked,
+  DataLine,
+  FolderOpened,
   MagicStick,
   Setting,
   SwitchButton
@@ -31,9 +34,21 @@ function logout() {
           <el-icon><Aim /></el-icon>
           <span>目标管理</span>
         </el-menu-item>
+        <el-menu-item index="/habits">
+          <el-icon><Checked /></el-icon>
+          <span>每日打卡</span>
+        </el-menu-item>
         <el-menu-item index="/planner">
           <el-icon><MagicStick /></el-icon>
           <span>规划建议</span>
+        </el-menu-item>
+        <el-menu-item index="/imports">
+          <el-icon><FolderOpened /></el-icon>
+          <span>文件导入</span>
+        </el-menu-item>
+        <el-menu-item index="/stats">
+          <el-icon><DataLine /></el-icon>
+          <span>统计概览</span>
         </el-menu-item>
         <el-menu-item index="/settings">
           <el-icon><Setting /></el-icon>

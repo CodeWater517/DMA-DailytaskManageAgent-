@@ -6,6 +6,14 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    load_dotenv = None
+
+if load_dotenv is not None:
+    load_dotenv(BASE_DIR / ".env")
+
 
 def env_bool(name, default=False):
     value = os.getenv(name)
@@ -32,6 +40,8 @@ INSTALLED_APPS = [
     "apps.users",
     "apps.goals",
     "apps.tasks",
+    "apps.habits",
+    "apps.imports",
     "apps.planner",
 ]
 
@@ -137,4 +147,12 @@ CORS_ALLOWED_ORIGINS = [
 PLANNER_RECENT_DAYS = int(os.getenv("PLANNER_RECENT_DAYS", "7"))
 PLANNER_MAX_SUGGESTIONS = int(os.getenv("PLANNER_MAX_SUGGESTIONS", "5"))
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5.4-mini")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "")
+IMPORT_ALLOWED_ROOTS = [
+    root.strip()
+    for root in os.getenv("IMPORT_ALLOWED_ROOTS", "").split(",")
+    if root.strip()
+]
+IMPORT_MAX_FILE_BYTES = int(os.getenv("IMPORT_MAX_FILE_BYTES", "200000"))
+IMPORT_MAX_FILES = int(os.getenv("IMPORT_MAX_FILES", "30"))

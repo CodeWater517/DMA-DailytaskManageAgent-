@@ -180,6 +180,85 @@ a {
   background: #ffffff;
 }
 
+.habit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.habit-title {
+  position: relative;
+  padding-left: 12px;
+  font-weight: 650;
+}
+
+.habit-title::before {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--habit-color);
+  content: "";
+  transform: translateY(-50%);
+}
+
+.heatmap {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 14px);
+  gap: 5px;
+}
+
+.heatmap-cell {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: #e5e7eb;
+}
+
+.heatmap-cell.level-1 {
+  background: #b7e4c7;
+}
+
+.heatmap-cell.level-2 {
+  background: #74c69d;
+}
+
+.heatmap-cell.level-3 {
+  background: #40916c;
+}
+
+.heatmap-cell.level-4 {
+  background: #1b4332;
+}
+
+.draft-row {
+  padding: 8px 0;
+  border-bottom: 1px solid #eef0f4;
+}
+
+.draft-row:last-child {
+  border-bottom: 0;
+}
+
+.mini-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.mini-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  color: #374151;
+  font-size: 13px;
+}
+
 @media (max-width: 900px) {
   .content-grid {
     grid-template-columns: 1fr;
